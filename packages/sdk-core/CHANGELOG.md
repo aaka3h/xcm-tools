@@ -1,5 +1,34 @@
 # Changelog
 
+## [14.5.4](https://github.com/paraspell/xcm-tools/compare/sdk-core-v14.5.3...sdk-core-v14.5.4) (2026-11-26)
+
+
+### Bug Fixes
+
+* **sdk-core:** Fix adding ED deposit twice in some scenarios 🔧 ([4ba41bd](https://github.com/paraspell/xcm-tools/commit/4ba41bdbcee05d2630bba1dc6aa5de7a5074d3a7))
+* **sdk-core:** Update Execute ExchangeAsset calculations 🛠️ ([671702f](https://github.com/paraspell/xcm-tools/commit/671702f50a93adc070efe779438fb144107c2b7a))
+
+
+### Code Refactoring
+
+* Remove redundant && asset check 🧹 ([a5d0219](https://github.com/paraspell/xcm-tools/commit/a5d02194b09f92306a6ab971f375416bef0dbca9))
+* **sdk-core:** Simplify type and then logic in Substrate chain 🧹 ([0edd79a](https://github.com/paraspell/xcm-tools/commit/0edd79a4faa0294e47858bbe48190c467b851d18))
+
+## [14.5.3](https://github.com/paraspell/xcm-tools/compare/sdk-core-v14.5.2...sdk-core-v14.5.3) (2026-11-11)
+
+
+### Bug Fixes
+
+* **sdk-core:** Fix error swallowed in min transferable amount function ⚙️ ([de5a43d](https://github.com/paraspell/xcm-tools/commit/de5a43d494be9db54b73a59e0a5cc10dd6149e77))
+* **sdk-core:** Fix non dry-run chains sufficiency check 🔧 ([9f2c760](https://github.com/paraspell/xcm-tools/commit/9f2c760b95dfba7560726d80ed4191219f0e1eb3))
+* **sdk-core:** Fix sufficient fields calculations ✏️ ([120e92f](https://github.com/paraspell/xcm-tools/commit/120e92f8854e1eada43419a5f7da37957a90c368))
+* **sdk-dedot:** Fix dry run error resolver 🛠️ ([587caa5](https://github.com/paraspell/xcm-tools/commit/587caa516ab5d6fbdf8f9b2ed0bf6525d4cdf243))
+
+
+### Code Refactoring
+
+* **swap:** Use on-chain double swap paths for AH 🔧 ([7827564](https://github.com/paraspell/xcm-tools/commit/78275645c2d8f60a5955e340b427e5e84ee4e877))
+
 ## [14.5.2](https://github.com/paraspell/xcm-tools/compare/sdk-core-v14.5.1...sdk-core-v14.5.2) (2026-11-05)
 
 

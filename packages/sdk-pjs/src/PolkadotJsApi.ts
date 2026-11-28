@@ -46,6 +46,7 @@ import {
   PolkadotApi,
   RELAY_LOCATION,
   RoutingResolutionError,
+  RuntimeApiError,
   RuntimeApiUnavailableError,
   SubmitTransactionError,
   UnsupportedOperationError,
@@ -647,6 +648,12 @@ class PolkadotJsApi<TCustomChain extends string = never> extends PolkadotApi<
   async getXcmWeight(xcm: any): Promise<TWeight> {
     const result = await this.api.call.xcmPaymentApi.queryXcmWeight(xcm)
     const resultJson = result.toJSON() as any
+
+    if (resultJson.err !== undefined)
+      throw new RuntimeApiError(
+        `Failed to get XCM weight for payment fee calculation. Reason: ${JSON.stringify(resultJson.err)}`
+      )
+
     return resultJson.ok
   }
 
@@ -704,7 +711,7 @@ class PolkadotJsApi<TCustomChain extends string = never> extends PolkadotApi<
             Object.values<any>(forwardedXcms[0])[0].interior
           )
 
-    if (this.hasXcmPaymentApiSupport(chain) && asset) {
+    if (this.hasXcmPaymentApiSupport(chain)) {
       const fee = await this.getXcmPaymentApiFee(chain, xcm, forwardedXcms, asset, version)
 
       if (typeof fee === 'bigint') {

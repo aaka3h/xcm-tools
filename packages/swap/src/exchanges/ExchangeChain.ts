@@ -1,6 +1,7 @@
 import type { TPapiApi } from '@paraspell/sdk';
 import { createChainClient as createChainClientPapi } from '@paraspell/sdk';
 import type { TApiOrUrl, TBuilderOptions, TExchangeChain } from '@paraspell/sdk-core';
+import { UnsupportedOperationError } from '@paraspell/sdk-core';
 import type { TPjsApi } from '@paraspell/sdk-pjs';
 import { createChainClient } from '@paraspell/sdk-pjs';
 import type { ApiPromise } from '@polkadot/api';
@@ -10,9 +11,8 @@ import type {
   TExchangeApiType,
   TGetAmountOutOptionsFor,
   TGetDexConfigApi,
-  TMultiSwapResult,
-  TSingleSwapResult,
   TSwapOptionsFor,
+  TSwapResult,
 } from '../types';
 
 abstract class ExchangeChain<TApiType extends TExchangeApiType = TExchangeApiType> {
@@ -28,21 +28,28 @@ abstract class ExchangeChain<TApiType extends TExchangeApiType = TExchangeApiTyp
 
   abstract readonly apiType: TApiType;
 
-  abstract swapCurrency<TApi, TRes, TSigner, TCustomChain extends string = never>(
-    options: TSwapOptionsFor<TApi, TRes, TSigner, TApiType, TCustomChain>,
-    toDestTransactionFee: bigint,
-  ): Promise<TSingleSwapResult<TRes>>;
+  readonly supportsRecipient: boolean = false;
 
-  async handleMultiSwap<TApi, TRes, TSigner, TCustomChain extends string = never>(
+  async swapCurrency<TApi, TRes, TSigner, TCustomChain extends string = never>(
     options: TSwapOptionsFor<TApi, TRes, TSigner, TApiType, TCustomChain>,
     toDestTransactionFee: bigint,
-  ): Promise<TMultiSwapResult<TRes>> {
-    const singleSwapResult = await this.swapCurrency(options, toDestTransactionFee);
-    return {
-      txs: [singleSwapResult.tx],
-      amountOut: singleSwapResult.amountOut,
-    };
+  ): Promise<TSwapResult<TRes>> {
+    const { sender, destination } = options;
+    const recipient = destination ? sender : options.recipient;
+
+    if (!this.supportsRecipient && recipient !== sender) {
+      throw new UnsupportedOperationError(
+        `${this.chain} cannot deposit swapped tokens to a different recipient.`,
+      );
+    }
+
+    return this.buildSwap({ ...options, recipient }, toDestTransactionFee);
   }
+
+  protected abstract buildSwap<TApi, TRes, TSigner, TCustomChain extends string = never>(
+    options: TSwapOptionsFor<TApi, TRes, TSigner, TApiType, TCustomChain>,
+    toDestTransactionFee: bigint,
+  ): Promise<TSwapResult<TRes>>;
 
   abstract getAmountOut<TApi, TRes, TSigner, TCustomChain extends string = never>(
     options: TGetAmountOutOptionsFor<TApi, TRes, TSigner, TApiType, TCustomChain>,

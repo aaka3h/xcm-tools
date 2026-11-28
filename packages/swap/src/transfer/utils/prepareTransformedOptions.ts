@@ -65,7 +65,7 @@ export const prepareTransformedOptions = async <
       exchangeConfig?.abstractDecimals !== false,
     ),
     origin:
-      originSpecified && assetFromOrigin && originApi
+      originSpecified && assetFromOrigin
         ? {
             api: originApi.api,
             chain: from,
@@ -88,6 +88,7 @@ export const prepareTransformedOptions = async <
             address: recipient,
           }
         : undefined,
+    recipient: recipient ?? sender,
     feeCalcAddress: determineFeeCalcAddress(sender, recipient),
   };
 

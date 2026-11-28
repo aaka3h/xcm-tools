@@ -19,7 +19,7 @@ import type {
   TDexConfigStored,
   TPjsGetAmountOutOptions,
   TPjsSwapOptions,
-  TSingleSwapResult,
+  TSwapResult,
 } from '../../types';
 import ExchangeChain from '../ExchangeChain';
 import { calculateAcalaSwapFee, createAcalaClient, getDexConfig } from './utils';
@@ -27,10 +27,10 @@ import { calculateAcalaSwapFee, createAcalaClient, getDexConfig } from './utils'
 class AcalaExchange extends ExchangeChain<'PJS'> {
   readonly apiType = 'PJS';
 
-  async swapCurrency<TApi, TRes, TSigner, TCustomChain extends string = never>(
+  protected async buildSwap<TApi, TRes, TSigner, TCustomChain extends string = never>(
     options: TPjsSwapOptions<TApi, TRes, TSigner, TCustomChain>,
     toDestTransactionFee: bigint,
-  ): Promise<TSingleSwapResult<TRes>> {
+  ): Promise<TSwapResult<TRes>> {
     const {
       api,
       apiPjs,
@@ -111,7 +111,7 @@ class AcalaExchange extends ExchangeChain<'PJS'> {
     const nativeAssetSymbol = getNativeAssetSymbol(this.chain);
 
     if (toToken.symbol === nativeAssetSymbol) {
-      const amountOutWithFee = padValueBy(amountOut - toDestTransactionFee, FEE_BUFFER_PCT);
+      const amountOutWithFee = amountOut - padValueBy(toDestTransactionFee, FEE_BUFFER_PCT);
       Logger.log('Amount out with fee:', amountOutWithFee);
       Logger.log('Amount out decimals', toToken.decimals);
       return { tx, amountOut: amountOutWithFee };

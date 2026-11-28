@@ -1,11 +1,12 @@
 import type { WithAmount } from '@paraspell/assets'
 import { InvalidCurrencyError, type TAssetInfo } from '@paraspell/assets'
+import type { TAssetsPallet } from '@paraspell/pallets'
 import { getOtherAssetsPallets } from '@paraspell/pallets'
-import { Version } from '@paraspell/sdk-common'
+import type { TExternalChain, TParachain } from '@paraspell/sdk-common'
+import { isExternalChain, Version } from '@paraspell/sdk-common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PolkadotApi } from '../api'
-import type { chains } from '../constants'
 import { DOT_LOCATION, RELAY_LOCATION } from '../constants'
 import {
   InvalidAddressError,
@@ -18,8 +19,12 @@ import {
 import { getPalletInstance } from '../pallets'
 import { handleTransactUsingSend, transferPolkadotXcm } from '../pallets/polkadotXcm'
 import { createTypeAndThenCall } from '../transfer'
-import type { BaseAssetsPallet, TSerializedExtrinsics, TTransferLocalOptions } from '../types'
-import { type TTransferInternalOptions } from '../types'
+import type {
+  BaseAssetsPallet,
+  TSerializedExtrinsics,
+  TTransferInternalOptions,
+  TTransferLocalOptions
+} from '../types'
 import { getChain, handleExecuteTransfer, isNativeAssetTeleport, resolveDestChain } from '../utils'
 import SubstrateChain from './SubstrateChain'
 
@@ -52,87 +57,103 @@ vi.mock('@paraspell/pallets', { spy: true })
 vi.mock('../pallets')
 
 vi.mock('../transfer', () => ({
-  createTypeAndThenCall: vi.fn()
+  createTypeAndThenCall: vi.fn(),
+  validateFeeAssetSupport: vi.fn()
 }))
 
-class TestParachainBase extends SubstrateChain<unknown, unknown, unknown> {
-  throwIfTempDisabled() {}
+const polkadotXcmTx: TSerializedExtrinsics = {
+  module: 'PolkadotXcm',
+  method: 'limited_reserve_transfer_assets',
+  params: {}
+}
+const xTokensTx: TSerializedExtrinsics = {
+  module: 'XTokens',
+  method: 'transfer_multiasset',
+  params: {}
+}
+const typeAndThenTx: TSerializedExtrinsics = {
+  module: 'PolkadotXcm',
+  method: 'transfer_assets_using_type_and_then',
+  params: {}
+}
+const teleportTx: TSerializedExtrinsics = {
+  module: 'PolkadotXcm',
+  method: 'limited_teleport_assets',
+  params: {}
+}
+const executeTx: TSerializedExtrinsics = { module: 'PolkadotXcm', method: 'execute', params: {} }
+const sendTx: TSerializedExtrinsics = { module: 'PolkadotXcm', method: 'send', params: {} }
+
+class PolkadotXcmChain extends SubstrateChain<unknown, unknown, unknown> {
+  transferPolkadotXCM() {
+    return Promise.resolve(polkadotXcmTx)
+  }
 }
 
-class TestParachain extends TestParachainBase {
+class XTokensChain extends SubstrateChain<unknown, unknown, unknown> {
   transferXTokens() {
-    return 'transferXTokens called'
-  }
-
-  transferPolkadotXCM() {
-    return 'transferPolkadotXCM called'
+    return xTokensTx
   }
 }
 
-class OnlyPolkadotXCMParachain extends TestParachainBase {
-  transferPolkadotXCM() {
-    return 'transferPolkadotXCM called'
+class DualPalletChain extends PolkadotXcmChain {
+  transferXTokens() {
+    return xTokensTx
   }
 }
 
-class ReserveRelayAssetParachain extends OnlyPolkadotXCMParachain {
-  protected shouldUseReserveTransfer() {
-    return true
-  }
-}
-
-class ExecuteTransferParachain extends TestParachainBase {
-  transferPolkadotXCM() {
-    return 'transferPolkadotXCM called'
-  }
-
+class ExecuteTransferChain extends PolkadotXcmChain {
   shouldUseExecuteTransfer() {
     return true
   }
 }
 
-class NoSupportParachain extends TestParachainBase {}
+class NoXcmChain extends SubstrateChain<unknown, unknown, unknown> {}
+
+const mockPallets = (pallets: Partial<Record<TAssetsPallet, Partial<BaseAssetsPallet>>>) =>
+  vi.mocked(getPalletInstance).mockImplementation(type => {
+    const pallet = pallets[type]
+    if (!pallet) throw new Error(`Unexpected pallet ${type}`)
+    return pallet as BaseAssetsPallet
+  })
 
 describe('Parachain', () => {
-  let chain: TestParachain
+  let chain: DualPalletChain
 
   const api = {
     hasMethod: vi.fn(),
+    getXcmPallet: vi.fn().mockReturnValue('PolkadotXcm'),
     accountToHex: vi.fn(),
     createApiForChain: vi.fn(),
-    deserializeExtrinsics: vi.fn(),
+    deserializeExtrinsics: vi.fn((call: TSerializedExtrinsics) => call),
     getFromRpc: vi.fn(),
     clone: vi.fn(),
     findAssetInfo: vi.fn(),
-    findNativeAssetInfoOrThrow: vi.fn().mockReturnValue({ symbol: 'MYTH', location: {} }),
     getParaId: vi.fn().mockReturnValue(1000),
     getNativeAssetSymbol: vi.fn(),
     getRelayChainSymbol: vi.fn().mockReturnValue('DOT'),
-    hasPallet: vi.fn().mockReturnValue(false),
     localizeLocation: vi.fn()
   } as unknown as PolkadotApi<unknown, unknown, unknown>
 
+  const mockTypeAndThenSupport = (supported: boolean) =>
+    vi
+      .spyOn(api, 'hasMethod')
+      .mockImplementation((pallet, method) =>
+        Promise.resolve(
+          pallet !== 'PolkadotXcm' || method !== 'transfer_assets_using_type_and_then' || supported
+        )
+      )
+
   beforeEach(() => {
-    chain = new TestParachain('Acala', 'TestChain', 'Polkadot', Version.V4)
+    chain = new DualPalletChain('Acala', 'TestChain', 'Polkadot', Version.V4)
     vi.spyOn(api, 'getNativeAssetSymbol').mockReturnValue('DOT')
+    mockTypeAndThenSupport(true)
     vi.mocked(isNativeAssetTeleport).mockReturnValue(false)
     vi.mocked(getPalletInstance).mockReset()
     vi.mocked(getOtherAssetsPallets).mockReset()
     vi.mocked(getOtherAssetsPallets).mockReturnValue(['Tokens'])
-    vi.mocked(handleExecuteTransfer).mockResolvedValue({
-      module: 'PolkadotXcm',
-      method: 'execute',
-      params: {}
-    })
-    vi.mocked(handleTransactUsingSend).mockResolvedValue({
-      module: 'PolkadotXcm',
-      method: 'send',
-      params: {}
-    })
-  })
-
-  it('should create an instance', () => {
-    expect(chain).toBeDefined()
+    vi.mocked(handleExecuteTransfer).mockResolvedValue(executeTx)
+    vi.mocked(handleTransactUsingSend).mockResolvedValue(sendTx)
   })
 
   it('should get the name', () => {
@@ -151,400 +172,239 @@ describe('Parachain', () => {
     expect(chain.version).toBe(Version.V4)
   })
 
-  describe('Sending / receiving disabled', () => {
-    class SendDisabledParachain extends SubstrateChain<unknown, unknown, unknown> {
-      isSendingTempDisabled() {
-        return true
+  it('allows sending and receiving by default', () => {
+    expect(chain.isSendingTempDisabled({ symbol: 'DOT' } as TAssetInfo)).toBe(false)
+    expect(chain.isReceivingTempDisabled('ParaToPara')).toBe(false)
+    expect(chain.canReceiveFrom('Hydration')).toBe(true)
+  })
+
+  describe('transfer', () => {
+    const DOT = { symbol: 'DOT', amount: 100n, location: RELAY_LOCATION }
+    const ASTR = {
+      symbol: 'ASTR',
+      amount: 100n,
+      location: { parents: 1, interior: { X1: { Parachain: 2000 } } }
+    }
+    const CFG = {
+      symbol: 'CFG',
+      amount: 100n,
+      location: { parents: 1, interior: { X1: { Parachain: 2031 } } }
+    }
+    const USDT_EXTERNAL = {
+      symbol: 'USDT',
+      amount: 100n,
+      location: { parents: 2, interior: { X1: [{ Parachain: 1000 }] } }
+    }
+    const KSM_BRIDGED = {
+      symbol: 'KSM',
+      amount: 100n,
+      location: { parents: 2, interior: { X1: [{ GlobalConsensus: { kusama: null } }] } }
+    }
+    const WETH = {
+      symbol: 'WETH',
+      amount: 100n,
+      location: {
+        parents: 2,
+        interior: { X1: [{ GlobalConsensus: { Ethereum: { chainId: 1 } } }] }
       }
     }
 
-    it('should throw if sending is disabled', async () => {
-      const chainName = 'Acala'
-      const chain = new SendDisabledParachain(chainName, 'TestChain', 'Polkadot', Version.V4)
-
-      const options = {
+    const createOptions = (
+      to: TParachain | TExternalChain,
+      assetInfo: Partial<WithAmount<TAssetInfo>>,
+      extra: Partial<TTransferInternalOptions<unknown, unknown, unknown>> = {}
+    ) => {
+      vi.mocked(resolveDestChain).mockReturnValue(isExternalChain(to) ? undefined : to)
+      return {
         api,
-        to: 'Astar',
-        assetInfo: { symbol: 'DOT', amount: 100n },
-        recipient: 'destinationAddress'
+        to,
+        recipient: 'destinationAddress',
+        assetInfo,
+        ...extra
       } as TTransferInternalOptions<unknown, unknown, unknown>
+    }
 
-      await expect(chain.transfer(options)).rejects.toThrow(
+    const mockDestination = ({ canReceive = true, receivingDisabled = false } = {}) =>
+      vi.mocked(getChain).mockReturnValue({
+        canReceiveFrom: () => canReceive,
+        isReceivingTempDisabled: () => receivingDisabled
+      } as unknown as ReturnType<typeof getChain>)
+
+    beforeEach(() => {
+      mockDestination()
+      vi.mocked(createTypeAndThenCall).mockResolvedValue(typeAndThenTx)
+      vi.mocked(transferPolkadotXcm).mockResolvedValue(teleportTx)
+    })
+
+    it('uses the chain transfer for relay assets', async () => {
+      const chain = new PolkadotXcmChain('Astar', 'TestChain', 'Polkadot', Version.V5)
+
+      expect(await chain.transfer(createOptions('Hydration', DOT))).toBe(polkadotXcmTx)
+    })
+
+    it('prefers PolkadotXcm when both pallets are implemented', async () => {
+      const chain = new DualPalletChain('Acala', 'TestChain', 'Polkadot', Version.V5)
+
+      expect(await chain.transfer(createOptions('Astar', DOT))).toBe(polkadotXcmTx)
+    })
+
+    it('uses type-and-then for substrate bridge transfers', async () => {
+      const chain = new PolkadotXcmChain('AssetHubPolkadot', 'TestChain', 'Polkadot', Version.V5)
+
+      expect(await chain.transfer(createOptions('AssetHubKusama', KSM_BRIDGED))).toBe(typeAndThenTx)
+    })
+
+    it('uses type-and-then for external assets routed via AssetHub', async () => {
+      const chain = new PolkadotXcmChain('Acala', 'TestChain', 'Polkadot', Version.V5)
+
+      expect(await chain.transfer(createOptions('Darwinia', USDT_EXTERNAL))).toBe(typeAndThenTx)
+      expect(createTypeAndThenCall).toHaveBeenCalledWith(
+        expect.objectContaining({
+          chain: 'Acala',
+          assetInfo: USDT_EXTERNAL,
+          destination: 'Darwinia'
+        })
+      )
+    })
+
+    it('uses the chain transfer for external assets sent from AssetHub', async () => {
+      const chain = new PolkadotXcmChain('AssetHubPolkadot', 'TestChain', 'Polkadot', Version.V5)
+
+      expect(await chain.transfer(createOptions('Hydration', WETH))).toBe(polkadotXcmTx)
+    })
+
+    it('uses the chain transfer for external assets sent to Ethereum', async () => {
+      const chain = new PolkadotXcmChain('Hydration', 'TestChain', 'Polkadot', Version.V5)
+
+      expect(await chain.transfer(createOptions('Ethereum', WETH))).toBe(polkadotXcmTx)
+    })
+
+    it('uses type-and-then for relay assets on XTokens chains', async () => {
+      const chain = new XTokensChain('Centrifuge', 'TestChain', 'Polkadot', Version.V5)
+
+      expect(await chain.transfer(createOptions('Hydration', DOT))).toBe(typeAndThenTx)
+    })
+
+    it('uses XTokens for non-relay assets on XTokens chains', async () => {
+      const chain = new XTokensChain('Centrifuge', 'TestChain', 'Polkadot', Version.V5)
+
+      expect(await chain.transfer(createOptions('Hydration', CFG))).toBe(xTokensTx)
+    })
+
+    it('uses limited_teleport_assets for native asset teleports', async () => {
+      vi.mocked(isNativeAssetTeleport).mockReturnValue(true)
+      const chain = new PolkadotXcmChain('Acala', 'TestChain', 'Polkadot', Version.V5)
+
+      expect(await chain.transfer(createOptions('AssetHubPolkadot', ASTR))).toBe(teleportTx)
+      expect(transferPolkadotXcm).toHaveBeenCalledWith(
+        expect.objectContaining({ assetInfo: ASTR }),
+        'limited_teleport_assets',
+        'Unlimited'
+      )
+    })
+
+    it('skips the teleport when the chain requires an execute transfer', async () => {
+      vi.mocked(isNativeAssetTeleport).mockReturnValue(true)
+      const chain = new ExecuteTransferChain('Acala', 'TestChain', 'Polkadot', Version.V5)
+
+      expect(await chain.transfer(createOptions('AssetHubPolkadot', ASTR))).toBe(polkadotXcmTx)
+    })
+
+    it('builds transact calls with execute on V5', async () => {
+      const chain = new DualPalletChain('Acala', 'TestChain', 'Polkadot', Version.V5)
+      const options = createOptions('AssetHubPolkadot', DOT, {
+        version: Version.V5,
+        transactOptions: { call: '0x01' }
+      })
+
+      expect(await chain.transfer(options)).toBe(executeTx)
+    })
+
+    it('builds transact calls with send below V5', async () => {
+      const chain = new DualPalletChain('Acala', 'TestChain', 'Polkadot', Version.V4)
+      const options = createOptions('AssetHubPolkadot', DOT, {
+        version: Version.V4,
+        transactOptions: { call: '0x01' }
+      })
+
+      expect(await chain.transfer(options)).toBe(sendTx)
+    })
+
+    it('passes the user fee asset to the chain transfer', async () => {
+      const chain = new PolkadotXcmChain('Astar', 'TestChain', 'Polkadot', Version.V5)
+      const feeAsset = { symbol: 'USDT', decimals: 6, location: RELAY_LOCATION } as TAssetInfo
+      const transferPolkadotXCMSpy = vi.spyOn(chain, 'transferPolkadotXCM')
+
+      await chain.transfer(createOptions('Hydration', DOT, { feeAsset }))
+
+      expect(transferPolkadotXCMSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ feeAssetInfo: feeAsset })
+      )
+    })
+
+    it('throws TypeAndThenUnavailableError for relay assets on XTokens chains without type-and-then', async () => {
+      mockTypeAndThenSupport(false)
+      const chain = new XTokensChain('Centrifuge', 'TestChain', 'Polkadot', Version.V5)
+
+      await expect(chain.transfer(createOptions('Hydration', DOT))).rejects.toThrow(
+        TypeAndThenUnavailableError
+      )
+    })
+
+    it('throws TypeAndThenUnavailableError for PolkadotXcm chains without type-and-then', async () => {
+      mockTypeAndThenSupport(false)
+      const chain = new PolkadotXcmChain('Acala', 'TestChain', 'Polkadot', Version.V5)
+
+      await expect(chain.transfer(createOptions('Hydration', ASTR))).rejects.toThrow(
+        TypeAndThenUnavailableError
+      )
+    })
+
+    it('uses XTokens without requiring type-and-then', async () => {
+      mockTypeAndThenSupport(false)
+      const chain = new XTokensChain('Centrifuge', 'TestChain', 'Polkadot', Version.V5)
+
+      expect(await chain.transfer(createOptions('Hydration', CFG))).toBe(xTokensTx)
+    })
+
+    it('throws when sending is disabled', async () => {
+      class SendDisabledChain extends PolkadotXcmChain {
+        isSendingTempDisabled() {
+          return true
+        }
+      }
+      const chain = new SendDisabledChain('Acala', 'TestChain', 'Polkadot', Version.V4)
+
+      await expect(chain.transfer(createOptions('Astar', DOT))).rejects.toThrow(
         'Sending DOT from Acala is temporarily disabled'
       )
     })
 
-    it('should throw if receiving is disabled', async () => {
-      class ReceiveDisabledParachain extends SubstrateChain<unknown, unknown, unknown> {
-        isReceivingTempDisabled() {
-          return true
-        }
+    it('throws when receiving is disabled', async () => {
+      mockDestination({ receivingDisabled: true })
+      const chain = new PolkadotXcmChain('Acala', 'TestChain', 'Polkadot', Version.V4)
 
-        transferPolkadotXCM() {
-          return Promise.resolve('transferPolkadotXCM called')
-        }
-      }
-
-      const chainName = 'Acala'
-      const chain = new ReceiveDisabledParachain(chainName, 'TestChain', 'Polkadot', Version.V4)
-
-      vi.mocked(getChain).mockReturnValue(chain)
-
-      const options = {
-        api,
-        to: 'Astar',
-        assetInfo: { symbol: 'DOT', amount: 100n },
-        recipient: 'destinationAddress'
-      } as TTransferInternalOptions<unknown, unknown, unknown>
-
-      vi.mocked(resolveDestChain).mockReturnValue('Astar')
-
-      await expect(chain.transfer(options)).rejects.toThrow(
+      await expect(chain.transfer(createOptions('Astar', DOT))).rejects.toThrow(
         'Receiving on Astar is temporarily disabled'
       )
     })
-  })
 
-  it('throws when relay asset is used and type-and-then is not supported', async () => {
-    vi.spyOn(api, 'hasMethod').mockResolvedValue(false)
+    it('throws when the destination cannot receive from the origin', async () => {
+      mockDestination({ canReceive: false })
+      const chain = new PolkadotXcmChain('Acala', 'TestChain', 'Polkadot', Version.V4)
 
-    const options = {
-      api,
-      to: 'Astar',
-      recipient: 'destinationAddress',
-      assetInfo: {
-        symbol: 'DOT',
-        amount: 100n,
-        location: RELAY_LOCATION
-      }
-    } as TTransferInternalOptions<unknown, unknown, unknown>
-
-    await expect(chain.transfer(options)).rejects.toThrow(TypeAndThenUnavailableError)
-  })
-
-  it('uses the chain reserve transfer for relay assets when configured', async () => {
-    const chain = new ReserveRelayAssetParachain('Astar', 'TestChain', 'Polkadot', Version.V5)
-    const options = {
-      api,
-      to: 'Hydration',
-      recipient: 'destinationAddress',
-      assetInfo: {
-        symbol: 'DOT',
-        amount: 100n,
-        location: RELAY_LOCATION
-      }
-    } as TTransferInternalOptions<unknown, unknown, unknown>
-
-    vi.spyOn(api, 'hasMethod').mockResolvedValue(true)
-    vi.mocked(resolveDestChain).mockReturnValue('Hydration')
-    vi.mocked(getChain).mockReturnValue({
-      canReceiveFrom: () => true,
-      isReceivingTempDisabled: () => false
-    } as unknown as ReturnType<typeof chains<unknown, unknown, unknown>>['Hydration'])
-
-    const transferPolkadotXCMSpy = vi.spyOn(chain, 'transferPolkadotXCM')
-
-    const result = await chain.transfer(options)
-
-    expect(transferPolkadotXCMSpy).toHaveBeenCalled()
-    expect(createTypeAndThenCall).not.toHaveBeenCalled()
-    expect(result).toBe('transferPolkadotXCM called')
-  })
-
-  it('uses type-and-then with a user fee asset and validates the scenario with it', async () => {
-    const chain = new TestParachain('Astar', 'TestChain', 'Polkadot', Version.V5)
-    const feeAsset = {
-      symbol: 'USDT',
-      decimals: 6,
-      location: { parents: 1, interior: { X1: { Parachain: 1000 } } }
-    } as TAssetInfo
-    const options = {
-      api,
-      to: 'Hydration',
-      recipient: 'destinationAddress',
-      sender: '5FMockSender',
-      assetInfo: {
-        symbol: 'DOT',
-        amount: 100n,
-        location: RELAY_LOCATION
-      },
-      feeAsset
-    } as TTransferInternalOptions<unknown, unknown, unknown>
-
-    const mockCall: TSerializedExtrinsics = {
-      module: 'PolkadotXcm',
-      method: 'transfer_assets_using_type_and_then',
-      params: {}
-    }
-    vi.mocked(createTypeAndThenCall).mockResolvedValue(mockCall)
-    vi.spyOn(api, 'hasMethod').mockResolvedValue(true)
-    vi.mocked(resolveDestChain).mockReturnValue('Hydration')
-    vi.mocked(getChain).mockReturnValue({
-      canReceiveFrom: () => true,
-      isReceivingTempDisabled: () => false
-    } as unknown as ReturnType<typeof chains<unknown, unknown, unknown>>['Hydration'])
-    const deserializeExtrinsicsSpy = vi
-      .spyOn(api, 'deserializeExtrinsics')
-      .mockResolvedValue('callResult')
-    const transferPolkadotXCMSpy = vi.spyOn(chain, 'transferPolkadotXCM')
-
-    const result = await chain.transfer(options)
-
-    expect(transferPolkadotXCMSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ feeAssetInfo: feeAsset })
-    )
-    expect(createTypeAndThenCall).toHaveBeenCalledWith(
-      expect.objectContaining({ feeAssetInfo: feeAsset })
-    )
-    expect(deserializeExtrinsicsSpy).toHaveBeenCalledWith(mockCall)
-    expect(result).toBe('callResult')
-  })
-
-  it('should call handleExecuteTransfer if transactOptions.call is specified', async () => {
-    const chain = new TestParachain('Acala', 'TestChain', 'Polkadot', Version.V5)
-    const options = {
-      api,
-      to: 'AssetHubPolkadot',
-      assetInfo: { symbol: 'DOT', location: DOT_LOCATION, amount: 100n },
-      recipient: 'destinationAddress',
-      transactOptions: {
-        call: '0x01'
-      }
-    } as TTransferInternalOptions<unknown, unknown, unknown>
-
-    vi.mocked(resolveDestChain).mockReturnValue('AssetHubPolkadot')
-
-    const spy = vi.spyOn(api, 'deserializeExtrinsics')
-
-    await chain.transfer(options)
-
-    expect(handleExecuteTransfer).toHaveBeenCalledOnce()
-    expect(spy).toHaveBeenCalledWith({
-      module: 'PolkadotXcm',
-      method: 'execute',
-      params: {}
+      await expect(chain.transfer(createOptions('Astar', DOT))).rejects.toThrow(
+        ScenarioNotSupportedError
+      )
     })
-  })
 
-  it('should call handleTransactUsingSend when transactOptions.call is specified and version is < V5', async () => {
-    const chain = new TestParachain('Acala', 'TestChain', 'Polkadot', Version.V4)
-    const options = {
-      api,
-      to: 'Astar',
-      assetInfo: { symbol: 'DOT', location: DOT_LOCATION, amount: 100n },
-      recipient: 'destinationAddress',
-      transactOptions: {
-        call: '0x01'
-      },
-      version: Version.V4
-    } as TTransferInternalOptions<unknown, unknown, unknown>
+    it('throws NoXCMSupportImplementedError when no transfer method is implemented', async () => {
+      const chain = new NoXcmChain('Acala', 'TestChain', 'Polkadot', Version.V4)
 
-    vi.mocked(resolveDestChain).mockReturnValue('AssetHubPolkadot')
-
-    const spy = vi.spyOn(api, 'deserializeExtrinsics')
-
-    await chain.transfer(options)
-
-    expect(handleTransactUsingSend).toHaveBeenCalledOnce()
-    expect(spy).toHaveBeenCalledWith({
-      module: 'PolkadotXcm',
-      method: 'send',
-      params: {}
+      await expect(chain.transfer(createOptions('Astar', ASTR))).rejects.toThrow(
+        NoXCMSupportImplementedError
+      )
     })
-  })
-
-  it('throws when destination chain cannot receive from origin (canReceiveFrom=false)', async () => {
-    const chain = new TestParachain('Acala', 'TestChain', 'Polkadot', Version.V4)
-
-    vi.mocked(resolveDestChain).mockReturnValue('Astar')
-
-    vi.mocked(getChain).mockReturnValue({
-      canReceiveFrom: () => false,
-      isReceivingTempDisabled: () => false
-    } as unknown as ReturnType<typeof chains<unknown, unknown, unknown>>['Acala'])
-
-    const options = {
-      api,
-      to: 'Astar',
-      assetInfo: { symbol: 'DOT', amount: 100n },
-      recipient: 'destinationAddress'
-    } as TTransferInternalOptions<unknown, unknown, unknown>
-
-    await expect(chain.transfer(options)).rejects.toThrow(ScenarioNotSupportedError)
-  })
-
-  it('proceeds when destination chain can receive from origin (canReceiveFrom=true)', async () => {
-    const chain = new TestParachain('Acala', 'TestChain', 'Polkadot', Version.V4)
-
-    vi.mocked(resolveDestChain).mockReturnValue('Astar')
-
-    vi.mocked(getChain).mockReturnValue({
-      canReceiveFrom: () => true,
-      isReceivingTempDisabled: () => false
-    } as unknown as ReturnType<typeof chains<unknown, unknown, unknown>>['Acala'])
-
-    const options = {
-      api,
-      to: 'Astar',
-      assetInfo: { symbol: 'DOT', amount: 100n, location: DOT_LOCATION },
-      recipient: 'destinationAddress'
-    } as TTransferInternalOptions<unknown, unknown, unknown>
-
-    const spy = vi.spyOn(chain, 'transferPolkadotXCM')
-
-    const result = await chain.transfer(options)
-
-    expect(spy).toHaveBeenCalled()
-    expect(result).toBe('transferPolkadotXCM called')
-  })
-
-  it('should call transferPolkadotXCM when supportsPolkadotXCM returns true', async () => {
-    const chain = new OnlyPolkadotXCMParachain('Acala', 'TestChain', 'Polkadot', Version.V4)
-    const options = {
-      api,
-      to: 'Astar',
-      assetInfo: {
-        symbol: 'ASTR',
-        amount: 100n,
-        location: {
-          parents: 1,
-          interior: { X1: { Parachain: 2000 } }
-        }
-      },
-      recipient: 'destinationAddress'
-    } as TTransferInternalOptions<unknown, unknown, unknown>
-
-    const transferPolkadotXCMSpy = vi.spyOn(chain, 'transferPolkadotXCM')
-
-    const result = await chain.transfer(options)
-
-    expect(transferPolkadotXCMSpy).toHaveBeenCalled()
-    expect(result).toBe('transferPolkadotXCM called')
-  })
-
-  it('routes to limited_teleport_assets when native asset teleport to/from AssetHub applies', async () => {
-    vi.mocked(isNativeAssetTeleport).mockReturnValue(true)
-
-    const chain = new OnlyPolkadotXCMParachain('Acala', 'TestChain', 'Polkadot', Version.V4)
-    const options = {
-      api,
-      to: 'AssetHubPolkadot',
-      assetInfo: {
-        symbol: 'ASTR',
-        amount: 100n,
-        location: {
-          parents: 1,
-          interior: { X1: { Parachain: 2000 } }
-        }
-      },
-      recipient: 'destinationAddress'
-    } as TTransferInternalOptions<unknown, unknown, unknown>
-
-    vi.mocked(resolveDestChain).mockReturnValue('AssetHubPolkadot')
-
-    const transferPolkadotXCMSpy = vi.spyOn(chain, 'transferPolkadotXCM')
-
-    await chain.transfer(options)
-
-    expect(transferPolkadotXcm).toHaveBeenCalledWith(
-      expect.anything(),
-      'limited_teleport_assets',
-      'Unlimited'
-    )
-    expect(transferPolkadotXCMSpy).not.toHaveBeenCalled()
-  })
-
-  it('skips limited_teleport_assets and uses transferPolkadotXCM when execute transfer is required', async () => {
-    vi.mocked(isNativeAssetTeleport).mockReturnValue(true)
-
-    const chain = new ExecuteTransferParachain('Acala', 'TestChain', 'Polkadot', Version.V4)
-    const options = {
-      api,
-      to: 'AssetHubPolkadot',
-      assetInfo: {
-        symbol: 'ASTR',
-        amount: 100n,
-        location: {
-          parents: 1,
-          interior: { X1: { Parachain: 2000 } }
-        }
-      },
-      recipient: 'destinationAddress'
-    } as TTransferInternalOptions<unknown, unknown, unknown>
-
-    vi.mocked(resolveDestChain).mockReturnValue('AssetHubPolkadot')
-    vi.mocked(transferPolkadotXcm).mockClear()
-
-    const transferPolkadotXCMSpy = vi.spyOn(chain, 'transferPolkadotXCM')
-
-    await chain.transfer(options)
-
-    expect(transferPolkadotXcm).not.toHaveBeenCalledWith(
-      expect.anything(),
-      'limited_teleport_assets',
-      'Unlimited'
-    )
-    expect(transferPolkadotXCMSpy).toHaveBeenCalled()
-  })
-
-  it('uses type-and-then call for external asset routed via AssetHub', async () => {
-    const chain = new OnlyPolkadotXCMParachain('Acala', 'TestChain', 'Polkadot', Version.V4)
-
-    const mockCall: TSerializedExtrinsics = {
-      module: 'PolkadotXcm',
-      method: 'transfer_assets_using_type_and_then',
-      params: {}
-    }
-
-    vi.mocked(createTypeAndThenCall).mockResolvedValue(mockCall)
-    vi.mocked(resolveDestChain).mockReturnValue('Darwinia')
-
-    const hasMethodSpy = vi.spyOn(api, 'hasMethod').mockResolvedValue(true)
-    const deserializeExtrinsicsSpy = vi
-      .spyOn(api, 'deserializeExtrinsics')
-      .mockResolvedValue('callResult')
-
-    const options = {
-      api,
-      to: 'Darwinia',
-      assetInfo: {
-        symbol: 'USDT',
-        amount: 100n,
-        location: {
-          parents: 2,
-          interior: { X1: [{ Parachain: 1000 }] }
-        }
-      },
-      recipient: 'destinationAddress',
-      sender: '5FMockSender',
-      version: Version.V4,
-      paraIdTo: 2004
-    } as TTransferInternalOptions<unknown, unknown, unknown>
-
-    const result = await chain.transfer(options)
-
-    expect(hasMethodSpy).toHaveBeenCalled()
-    expect(createTypeAndThenCall).toHaveBeenCalledWith(
-      expect.objectContaining({
-        chain: 'Acala',
-        assetInfo: options.assetInfo,
-        destination: options.to
-      })
-    )
-    expect(deserializeExtrinsicsSpy).toHaveBeenCalledWith(mockCall)
-    expect(result).toBe('callResult')
-  })
-
-  it('should throw NoXCMSupportImplementedError when no transfer methods are supported', async () => {
-    const chain = new NoSupportParachain('Acala', 'TestChain', 'Polkadot', Version.V4)
-    const options = {
-      api,
-      to: 'Astar',
-      assetInfo: { symbol: 'DOT', amount: 100n },
-      recipient: 'destinationAddress'
-    } as TTransferInternalOptions<unknown, unknown, unknown>
-
-    await expect(chain.transfer(options)).rejects.toThrow(NoXCMSupportImplementedError)
   })
 
   it('should create xcm asset', () => {
@@ -592,7 +452,7 @@ describe('Parachain', () => {
       await expect(chain.transferLocal(options)).rejects.toThrow(UnsupportedOperationError)
     })
 
-    it('should call transferLocalNativeAsset when asset is native', async () => {
+    it('builds a Balances transfer for native assets', async () => {
       const options = {
         api,
         assetInfo: { symbol: 'DOT', isNative: true, location: {}, amount: 100n },
@@ -600,16 +460,14 @@ describe('Parachain', () => {
         recipient: '0x123'
       } as TTransferInternalOptions<unknown, unknown, unknown>
 
-      vi.spyOn(api, 'getNativeAssetSymbol').mockReturnValue('DOT')
-
-      const transferLocalNativeSpy = vi.spyOn(chain, 'transferLocalNativeAsset')
-
-      await chain.transferLocal(options)
-
-      expect(transferLocalNativeSpy).toHaveBeenCalled()
+      expect(await chain.transferLocal(options)).toEqual({
+        module: 'Balances',
+        method: 'transfer_allow_death',
+        params: { dest: { Id: '0x123' }, value: 100n }
+      })
     })
 
-    it('should call transferLocalNonNativeAsset when asset is foreign', async () => {
+    it('builds a Tokens transfer for foreign assets', async () => {
       const options = {
         api,
         assetInfo: { symbol: 'WETH', assetId: '123', amount: 100n },
@@ -617,11 +475,11 @@ describe('Parachain', () => {
         recipient: '0x123'
       } as TTransferInternalOptions<unknown, unknown, unknown>
 
-      const transferLocalNonNativeSpy = vi.spyOn(chain, 'transferLocalNonNativeAsset')
-
-      await chain.transferLocal(options)
-
-      expect(transferLocalNonNativeSpy).toHaveBeenCalled()
+      expect(await chain.transferLocal(options)).toEqual({
+        module: 'Tokens',
+        method: 'transfer',
+        params: { dest: { Id: '0x123' }, currency_id: 123n, amount: 100n }
+      })
     })
 
     it('should fetch the sender balance for keepAlive transfers', async () => {
@@ -684,43 +542,7 @@ describe('Parachain', () => {
     })
   })
 
-  describe('transferLocalNativeAsset', () => {
-    it('should create an API call', async () => {
-      const options = {
-        api,
-        assetInfo: { symbol: 'DOT', assetId: '', location: {}, amount: 100n },
-        sender: '0x456',
-        recipient: '0x123',
-        keepAlive: false
-      } as TTransferLocalOptions<unknown, unknown, unknown>
-
-      const spy = vi.spyOn(options.api, 'deserializeExtrinsics')
-
-      await chain.transferLocalNativeAsset(options)
-
-      expect(spy).toHaveBeenCalledWith({
-        module: 'Balances',
-        method: 'transfer_allow_death',
-        params: {
-          dest: { Id: options.recipient },
-          value: BigInt(options.assetInfo.amount)
-        }
-      })
-    })
-  })
-
   describe('transferLocalNonNativeAsset', () => {
-    it('should throw an error if the asset is not foreign', () => {
-      const options = {
-        api,
-        assetInfo: { symbol: 'DOT', amount: 100n },
-        sender: '0x456',
-        recipient: '0x123'
-      } as TTransferLocalOptions<unknown, unknown, unknown>
-
-      expect(() => chain.transferLocalNonNativeAsset(options)).toThrow(InvalidCurrencyError)
-    })
-
     it('should throw an error if assetId is undefined', () => {
       const options = {
         api,
@@ -730,29 +552,6 @@ describe('Parachain', () => {
       } as TTransferLocalOptions<unknown, unknown, unknown>
 
       expect(() => chain.transferLocalNonNativeAsset(options)).toThrow(InvalidCurrencyError)
-    })
-
-    it('should create an API call', () => {
-      const options = {
-        api,
-        assetInfo: { symbol: 'WETH', assetId: '10', location: {}, amount: 100n },
-        sender: '0x456',
-        recipient: '0x123'
-      } as TTransferLocalOptions<unknown, unknown, unknown>
-
-      const spy = vi.spyOn(options.api, 'deserializeExtrinsics')
-
-      chain.transferLocalNonNativeAsset(options)
-
-      expect(spy).toHaveBeenCalledWith({
-        module: 'Tokens',
-        method: 'transfer',
-        params: {
-          dest: { Id: options.recipient },
-          currency_id: 10n,
-          amount: BigInt(options.assetInfo.amount)
-        }
-      })
     })
   })
 
@@ -766,19 +565,13 @@ describe('Parachain', () => {
 
   describe('getBalanceNative', () => {
     it('delegates to the System pallet', async () => {
-      const systemPallet = {
-        getBalance: vi.fn().mockResolvedValue(42n)
-      }
-
-      vi.mocked(getPalletInstance).mockReturnValueOnce(systemPallet as unknown as BaseAssetsPallet)
+      const systemPallet = { getBalance: vi.fn().mockResolvedValue(42n) }
+      mockPallets({ System: systemPallet })
 
       const asset = { symbol: 'DOT', amount: 10n } as WithAmount<TAssetInfo>
 
-      const result = await chain.getBalanceNative(api, '5FMock', asset)
-
-      expect(getPalletInstance).toHaveBeenCalledWith('System')
+      expect(await chain.getBalanceNative(api, '5FMock', asset)).toBe(42n)
       expect(systemPallet.getBalance).toHaveBeenCalledWith(api, '5FMock', asset)
-      expect(result).toBe(42n)
     })
   })
 
@@ -796,40 +589,25 @@ describe('Parachain', () => {
     it('tries pallets sequentially until balance resolves', async () => {
       vi.mocked(getOtherAssetsPallets).mockReturnValueOnce(['Tokens', 'ForeignAssets'])
 
-      const tokensPallet = {
-        getBalance: vi.fn().mockRejectedValue(new Error('Tokens failed'))
-      }
-      const foreignAssetsPallet = {
-        getBalance: vi.fn().mockResolvedValue(55n)
-      }
-
-      vi.mocked(getPalletInstance).mockImplementation(pallet => {
-        if (pallet === 'Tokens') return tokensPallet as unknown as BaseAssetsPallet
-        if (pallet === 'ForeignAssets') return foreignAssetsPallet as unknown as BaseAssetsPallet
-        throw new Error('Unexpected pallet')
-      })
+      const tokensPallet = { getBalance: vi.fn().mockRejectedValue(new Error('Tokens failed')) }
+      const foreignAssetsPallet = { getBalance: vi.fn().mockResolvedValue(55n) }
+      mockPallets({ Tokens: tokensPallet, ForeignAssets: foreignAssetsPallet })
 
       const customId = Symbol('custom')
       vi.spyOn(chain, 'getCustomCurrencyId').mockReturnValue(customId)
 
       const asset = { symbol: 'USDT' } as TAssetInfo
 
-      const result = await chain.getBalanceForeign(api, '5FMock', asset)
-
-      expect(tokensPallet.getBalance).toHaveBeenCalled()
+      expect(await chain.getBalanceForeign(api, '5FMock', asset)).toBe(55n)
+      expect(tokensPallet.getBalance).toHaveBeenCalledWith(api, '5FMock', asset, customId)
       expect(foreignAssetsPallet.getBalance).toHaveBeenCalledWith(api, '5FMock', asset, customId)
-      expect(result).toBe(55n)
     })
 
     it('throws the last encountered error when every pallet fails', async () => {
       vi.mocked(getOtherAssetsPallets).mockReturnValueOnce(['Tokens'])
 
       const expectedError = new Error('all failed')
-      const failingPallet = {
-        getBalance: vi.fn().mockRejectedValue(expectedError)
-      }
-
-      vi.mocked(getPalletInstance).mockReturnValueOnce(failingPallet as unknown as BaseAssetsPallet)
+      mockPallets({ Tokens: { getBalance: vi.fn().mockRejectedValue(expectedError) } })
 
       await expect(
         chain.getBalanceForeign(api, '5FMock', {
@@ -844,47 +622,40 @@ describe('Parachain', () => {
       const nativeAsset = { symbol: 'DOT' } as TAssetInfo
 
       const nativeSpy = vi.spyOn(chain, 'getBalanceNative').mockResolvedValue(11n)
-      const foreignSpy = vi.spyOn(chain, 'getBalanceForeign').mockResolvedValue(0n)
+      vi.spyOn(chain, 'getBalanceForeign').mockResolvedValue(0n)
 
-      const result = await chain.getBalance(api, '5FMock', nativeAsset)
-
+      expect(await chain.getBalance(api, '5FMock', nativeAsset)).toBe(11n)
       expect(nativeSpy).toHaveBeenCalledWith(api, '5FMock', nativeAsset)
-      expect(foreignSpy).not.toHaveBeenCalled()
-      expect(result).toBe(11n)
     })
 
     it('routes non-native assets to getBalanceForeign', async () => {
       const foreignAsset = { symbol: 'USDT' } as TAssetInfo
 
-      const nativeSpy = vi.spyOn(chain, 'getBalanceNative').mockResolvedValue(0n)
+      vi.spyOn(chain, 'getBalanceNative').mockResolvedValue(0n)
       const foreignSpy = vi.spyOn(chain, 'getBalanceForeign').mockResolvedValue(22n)
 
-      const result = await chain.getBalance(api, '5FMock', foreignAsset)
-
-      expect(nativeSpy).not.toHaveBeenCalled()
+      expect(await chain.getBalance(api, '5FMock', foreignAsset)).toBe(22n)
       expect(foreignSpy).toHaveBeenCalledWith(api, '5FMock', foreignAsset)
-      expect(result).toBe(22n)
     })
   })
 
   describe('mint', () => {
     it('routes the native asset to the native pallet and forwards the chain instance', async () => {
       const palletMock = { mint: vi.fn().mockResolvedValue({ balanceTx: { module: 'Balances' } }) }
-      vi.mocked(getPalletInstance).mockReturnValue(palletMock as unknown as BaseAssetsPallet)
+      mockPallets({ Balances: palletMock })
 
       const asset = { symbol: 'DOT', isNative: true, amount: 5n } as WithAmount<TAssetInfo>
 
-      const result = await chain.mint(api, '5FMock', asset, 1n)
-
-      expect(getPalletInstance).toHaveBeenCalledWith('Balances')
+      expect(await chain.mint(api, '5FMock', asset, 1n)).toEqual({
+        balanceTx: { module: 'Balances' }
+      })
       expect(palletMock.mint).toHaveBeenCalledWith(api, '5FMock', asset, 1n, chain)
-      expect(result).toEqual({ balanceTx: { module: 'Balances' } })
     })
 
     it('routes non-native assets to an other-assets pallet', async () => {
       vi.mocked(getOtherAssetsPallets).mockReturnValue(['Tokens'])
       const palletMock = { mint: vi.fn().mockResolvedValue({ balanceTx: { module: 'Tokens' } }) }
-      vi.mocked(getPalletInstance).mockReturnValue(palletMock as unknown as BaseAssetsPallet)
+      mockPallets({ Tokens: palletMock })
 
       const asset = {
         symbol: 'USDT',
@@ -893,9 +664,9 @@ describe('Parachain', () => {
         amount: 5n
       } as WithAmount<TAssetInfo>
 
-      await chain.mint(api, '5FMock', asset, 0n)
-
-      expect(getPalletInstance).toHaveBeenCalledWith('Tokens')
+      expect(await chain.mint(api, '5FMock', asset, 0n)).toEqual({
+        balanceTx: { module: 'Tokens' }
+      })
       expect(palletMock.mint).toHaveBeenCalledWith(api, '5FMock', asset, 0n, chain)
     })
   })

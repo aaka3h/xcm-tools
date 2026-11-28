@@ -149,6 +149,7 @@ describe('AcalaExchange', () => {
             assetTo: { symbol: 'ACA' },
             amount: -1n,
             sender: '5xxxx',
+            recipient: '5xxxx',
             origin: {},
           } as TPjsSwapOptions<unknown, unknown, unknown>,
           0n,
@@ -164,6 +165,7 @@ describe('AcalaExchange', () => {
         assetTo: { symbol: 'ACA' },
         amount: 1n,
         sender: 'some-address',
+        recipient: 'some-address',
         origin: {},
       } as TPjsSwapOptions<unknown, unknown, unknown>;
 
@@ -179,7 +181,7 @@ describe('AcalaExchange', () => {
       expect(calculateAcalaSwapFee).toHaveBeenCalled();
       expect(result).toHaveProperty('tx');
       expect(result).toHaveProperty('amountOut');
-      expect(result.amountOut).toBe(46199999999998n);
+      expect(result.amountOut).toBe(41999999999999n);
     });
 
     it('should pass slippagePct as acceptiveSlippage to the dex swap', async () => {

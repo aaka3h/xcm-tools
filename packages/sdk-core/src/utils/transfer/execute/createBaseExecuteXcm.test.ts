@@ -5,7 +5,7 @@ import { isTrustedChain, Version } from '@paraspell/sdk-common'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PolkadotApi } from '../../../api'
-import { ScenarioNotSupportedError, UnsupportedOperationError } from '../../../errors'
+import { ScenarioNotSupportedError } from '../../../errors'
 import type { TCreateTransferXcmOptions } from '../../../types'
 import { createDestination, getChainLocation } from '../../location'
 import { isNativeAssetTeleport } from '../isNativeAssetTeleport'
@@ -487,6 +487,23 @@ describe('createBaseExecuteXcm', () => {
       ])
     })
 
+    it('should buy execution with the full amount in the dummy fee dry run', () => {
+      vi.mocked(isTrustedChain).mockReturnValue(false)
+      vi.mocked(prepareExecuteContext).mockReturnValue({
+        ...mockPrepareExecuteContext,
+        reserveChain: 'AssetHubPolkadot'
+      })
+
+      const result: any = createBaseExecuteXcm({
+        ...mockBaseOptions,
+        fees: { ...mockBaseOptions.fees, reserveFee: 1000n }
+      })
+
+      expect(result[0].DepositReserveAsset.xcm[0].BuyExecution.fees.fun).toEqual({
+        Fungible: 8900n
+      })
+    })
+
     it('should create direct deposit when no reserve chain', () => {
       vi.mocked(isTrustedChain).mockReturnValue(false)
 
@@ -556,26 +573,6 @@ describe('createBaseExecuteXcm', () => {
   })
 
   describe('Error handling', () => {
-    it('should throw error for non-AssetHubPolkadot chain without reserve chain', () => {
-      vi.mocked(isTrustedChain).mockReturnValue(false)
-
-      expect(() =>
-        createBaseExecuteXcm({
-          ...mockBaseOptions,
-          chain: 'Acala'
-        })
-      ).toThrow(UnsupportedOperationError)
-
-      expect(() =>
-        createBaseExecuteXcm({
-          ...mockBaseOptions,
-          chain: 'Acala'
-        })
-      ).toThrow(
-        'Sending local reserve assets with custom fee asset is not yet supported for this chain.'
-      )
-    })
-
     it('should not throw error for AssetHubPolkadot without reserve chain', () => {
       vi.mocked(isTrustedChain).mockReturnValue(false)
 

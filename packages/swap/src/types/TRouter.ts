@@ -36,6 +36,8 @@ type TSwapOptionsCommon<TApi, TRes, TSigner, TCustomChain extends string = never
   amount: bigint;
   slippagePct: string;
   sender: string;
+  recipient: string;
+  destination?: TDestinationInfo;
   feeCalcAddress: string;
   origin?: TOriginInfo<TApi>;
   isForFeeEstimation?: boolean;
@@ -117,13 +119,8 @@ export type TGenericGetAmountOutOptions<
 
 export type TExtrinsic<TRes> = Extrinsic | TPapiTransaction | TRes;
 
-export type TSingleSwapResult<TRes> = {
+export type TSwapResult<TRes> = {
   tx: TExtrinsic<TRes>;
-  amountOut: bigint;
-};
-
-export type TMultiSwapResult<TRes> = {
-  txs: TExtrinsic<TRes>[];
   amountOut: bigint;
 };
 
@@ -300,6 +297,7 @@ export type TAdditionalTransferOptions<TApi, TRes, TSigner, TCustomChain extends
   origin?: TOriginInfo<TApi>;
   exchange: TExchangeInfo<TApi, TRes, TSigner, TCustomChain>;
   destination?: TDestinationInfo;
+  recipient: string;
   feeCalcAddress: string;
 };
 
@@ -359,7 +357,7 @@ export type TExecuteRouterPlanOptions<TApi, TRes, TSigner, TCustomChain extends 
 
 export type TPreparedExtrinsics<TRes> = {
   toExchangeTx?: TRes;
-  swapTxs: TRes[];
+  swapTx: TRes;
   isExecute?: boolean;
   toDestTx?: TRes;
   amountOut: bigint;

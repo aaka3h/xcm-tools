@@ -1,5 +1,24 @@
 # Changelog
 
+## [14.5.4](https://github.com/paraspell/xcm-tools/compare/sdk-dedot-v14.5.3...sdk-dedot-v14.5.4) (2026-11-26)
+
+
+### Bug Fixes
+
+* Handle xcm weight query errors 🔧 ([70a97fd](https://github.com/paraspell/xcm-tools/commit/70a97fdf7b1c3e69a31118145309af3355a6ddf2))
+
+
+### Code Refactoring
+
+* Remove unused fee asset param from computeOriginFee 🧹 ([0000e66](https://github.com/paraspell/xcm-tools/commit/0000e6604074d175a7439a978371d56d7cba659f))
+
+## [14.5.3](https://github.com/paraspell/xcm-tools/compare/sdk-dedot-v14.5.2...sdk-dedot-v14.5.3) (2026-11-11)
+
+
+### Bug Fixes
+
+* **sdk-dedot:** Fix dry run error resolver 🛠️ ([587caa5](https://github.com/paraspell/xcm-tools/commit/587caa516ab5d6fbdf8f9b2ed0bf6525d4cdf243))
+
 ## [14.5.2](https://github.com/paraspell/xcm-tools/compare/sdk-dedot-v14.5.1...sdk-dedot-v14.5.2) (2026-11-05)
 
 
